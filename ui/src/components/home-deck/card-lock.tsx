@@ -16,6 +16,10 @@ export function movedBeyondThreshold(start: { x: number; y: number }, current: {
   return Math.hypot(current.x - start.x, current.y - start.y) > threshold
 }
 
+export function shouldStartHold(activePointerCount: number) {
+  return activePointerCount === 1
+}
+
 /** Browser-local Card Lock preference, default off. */
 export function useCardLockSetting() {
   const [raw, setRaw] = useStored<'0' | '1'>(CARD_LOCK_KEY, '0')
@@ -57,6 +61,7 @@ export function CardLock({ children }: { children: ReactNode }) {
   const [holding, setHolding] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const origin = useRef<{ x: number; y: number; id: number } | null>(null)
+  const activePointers = useRef(new Set<number>())
 
   const stop = () => {
     if (timer.current) clearTimeout(timer.current)
@@ -67,10 +72,14 @@ export function CardLock({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!active) {
+      activePointers.current.clear()
       stop()
       setUnlocked(false)
     }
-    return stop
+    return () => {
+      activePointers.current.clear()
+      stop()
+    }
   }, [active])
 
   if (!active) return <>{children}</>
@@ -83,6 +92,7 @@ export function CardLock({ children }: { children: ReactNode }) {
       timer.current = null
       origin.current = null
       setHolding(false)
+      activePointers.current.clear()
       if (pointer) swallowReleaseClick()
       setUnlocked(true)
     }, HOLD_UNLOCK_MS)
@@ -90,6 +100,11 @@ export function CardLock({ children }: { children: ReactNode }) {
 
   const onPointerDown = (e: PointerEvent<HTMLButtonElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return
+    activePointers.current.add(e.pointerId)
+    if (!shouldStartHold(activePointers.current.size)) {
+      stop()
+      return
+    }
     start(true, { x: e.clientX, y: e.clientY, id: e.pointerId })
   }
 
@@ -98,8 +113,16 @@ export function CardLock({ children }: { children: ReactNode }) {
     if (movedBeyondThreshold(origin.current, { x: e.clientX, y: e.clientY })) stop()
   }
 
+  const onPointerEnd = (e: PointerEvent<HTMLButtonElement>) => {
+    activePointers.current.delete(e.pointerId)
+    stop()
+  }
+
   const onPointerLeave = (e: PointerEvent<HTMLButtonElement>) => {
-    if (e.pointerType === 'mouse') stop()
+    if (e.pointerType === 'mouse') {
+      activePointers.current.delete(e.pointerId)
+      stop()
+    }
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
@@ -124,8 +147,8 @@ export function CardLock({ children }: { children: ReactNode }) {
           aria-label={t('home.lock.hold_to_unlock')}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
-          onPointerUp={stop}
-          onPointerCancel={stop}
+          onPointerUp={onPointerEnd}
+          onPointerCancel={onPointerEnd}
           onPointerLeave={onPointerLeave}
           onContextMenu={(e) => e.preventDefault()}
           onKeyDown={onKeyDown}
